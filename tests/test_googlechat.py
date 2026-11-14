@@ -1,11 +1,13 @@
+import json
 import unittest
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pydantic
 import requests
 
 from newstool.errors import PluginFailure
+from newstool.httpclient import HTTPResponse
 from newstool.models import Document
 from newstool.plugins import Services, googlechat, merge_options
 from newstool.plugins.googlechat import (
@@ -85,12 +87,21 @@ class OptionsTests(unittest.TestCase):
         )
 
 
-@patch("newstool.plugins.googlechat.requests.post")
+def webhook_response(status: int, body: dict[str, Any]) -> HTTPResponse:
+    return HTTPResponse(status, {}, json.dumps(body).encode())
+
+
 class GoogleChatSinkTests(unittest.TestCase):
+    """The sink with a fake `fetcher`, whose `post` is the webhook."""
+
+    def setUp(self) -> None:
+        self.fetcher = Mock()
+        self.post = self.fetcher.post
+
     def send(self, document: Document, **options: Any) -> Any:
         sink = GoogleChatSink(
             webhook_options({"channel": "AAAA", "token": "secret"}, options),
-            Services(db=Mock(), fetcher=Mock()),
+            Services(db=Mock(), fetcher=self.fetcher),
         )
         return sink.send(document)
 
@@ -107,18 +118,18 @@ class GoogleChatSinkTests(unittest.TestCase):
             image_url=image_url,
         )
 
-    @staticmethod
-    def ok(post: Mock) -> None:
-        post.return_value = Mock(ok=True)
-        post.return_value.json.return_value = {"name": "spaces/AAAA/messages/m1"}
+    def ok(self) -> None:
+        self.post.return_value = webhook_response(
+            200, {"name": "spaces/AAAA/messages/m1"}
+        )
 
-    def test_posts_title_text_and_link_as_a_card(self, post: Mock) -> None:
-        self.ok(post)
+    def test_posts_title_text_and_link_as_a_card(self) -> None:
+        self.ok()
 
         reference = self.send(self.document())
 
         self.assertEqual(
-            card_widgets(post.call_args.kwargs["json"]),
+            card_widgets(self.post.call_args.kwargs["json"]),
             [
                 {
                     "textParagraph": {
@@ -141,23 +152,25 @@ class GoogleChatSinkTests(unittest.TestCase):
         )
         self.assertEqual(reference, {"message": "spaces/AAAA/messages/m1"})
 
-    def test_without_title_or_link_only_the_text(self, post: Mock) -> None:
-        self.ok(post)
+    def test_without_title_or_link_only_the_text(self) -> None:
+        self.ok()
 
         self.send(Document("d", "digest", "k", "text/markdown", "# Week"))
 
         self.assertEqual(
-            card_widgets(post.call_args.kwargs["json"]),
+            card_widgets(self.post.call_args.kwargs["json"]),
             [{"textParagraph": {"text": "# Week"}}],
         )
 
-    def test_image_and_link_text(self, post: Mock) -> None:
-        self.ok(post)
+    def test_image_and_link_text(self) -> None:
+        self.ok()
 
         self.send(self.document("https://a.test/image.jpg"), link_text="Leer <más>")
         self.send(self.document(BLOGGER_IMAGE))
 
-        messages = [card_widgets(call.kwargs["json"]) for call in post.call_args_list]
+        messages = [
+            card_widgets(call.kwargs["json"]) for call in self.post.call_args_list
+        ]
         self.assertEqual(
             messages[0][1]["image"],
             {"imageUrl": "https://a.test/image.jpg", "altText": "A <b> & c"},
@@ -168,16 +181,16 @@ class GoogleChatSinkTests(unittest.TestCase):
         (button,) = messages[0][2]["buttonList"]["buttons"]
         self.assertEqual(button["text"], "Leer <más>")
 
-    def test_images_off_sends_text_only(self, post: Mock) -> None:
-        self.ok(post)
+    def test_images_off_sends_text_only(self) -> None:
+        self.ok()
 
         self.send(self.document("https://a.test/image.jpg"), images=False)
 
-        widgets = card_widgets(post.call_args.kwargs["json"])
+        widgets = card_widgets(self.post.call_args.kwargs["json"])
         self.assertFalse(any("image" in widget for widget in widgets))
 
-    def test_failed_post_does_not_leak_the_token(self, post: Mock) -> None:
-        post.side_effect = requests.ConnectionError("url: ...&token=secret")
+    def test_failed_post_does_not_leak_the_token(self) -> None:
+        self.post.side_effect = requests.ConnectionError("url: ...&token=secret")
 
         with self.assertRaises(PluginFailure) as raised:
             self.send(self.document())
@@ -185,9 +198,10 @@ class GoogleChatSinkTests(unittest.TestCase):
         self.assertEqual(str(raised.exception), "ConnectionError")
         self.assertIsNone(raised.exception.__cause__)
 
-    def test_api_error_is_a_failure(self, post: Mock) -> None:
-        post.return_value = Mock(ok=False)
-        post.return_value.json.return_value = {"error": {"message": "bad space"}}
+    def test_api_error_is_a_failure(self) -> None:
+        self.post.return_value = webhook_response(
+            400, {"error": {"message": "bad space"}}
+        )
 
         with self.assertRaisesRegex(PluginFailure, "bad space"):
             self.send(self.document())

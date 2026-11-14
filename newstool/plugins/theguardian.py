@@ -31,7 +31,9 @@ class TheGuardianProvider(IndexSiteProvider):
         if tag is None or not (href := tag.attrs.get("href")):
             raise PluginFailure("Could not find RSS feed link in index page")
 
-        feed = feedparser.parse(self.fetcher.get(urljoin(self.index_url(source), href)))
+        feed = feedparser.parse(
+            self.fetcher.get(urljoin(self.index_url(source), href)).content
+        )
         for entry in feed["entries"]:
             if NON_ARTICLE_RE.search(entry["link"]):
                 LOGGER.debug(f"Skipping non-article entry '{entry['link']}'")

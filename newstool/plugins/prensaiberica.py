@@ -43,7 +43,7 @@ class PrensaIbericaProvider(BaseProvider):
         # The index dates each article (dateModified): the core skips the
         # stored ones that did not change.
         url = str(source.url)
-        soup = soupify(self.fetcher.get(url).decode("utf-8"))
+        soup = soupify(self.fetcher.get(url).content.decode("utf-8"))
         parts = urlsplit(url)
         site_prefix = f"{parts.scheme}://{parts.netloc}/"
 
@@ -70,7 +70,7 @@ class PrensaIbericaProvider(BaseProvider):
     def retrieve_item(
         self, preflight_item: PreflightSourceItemData[str]
     ) -> SourceItemData:
-        return self.parse_item(self.fetcher.get(preflight_item.ref))
+        return self.parse_item(self.fetcher.get(preflight_item.ref).content)
 
     def parse_item(self, content: bytes) -> SourceItemData:
         soup = soupify(content.decode("utf-8"))

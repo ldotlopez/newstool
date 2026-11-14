@@ -20,6 +20,7 @@ import requests
 from pydantic import SecretStr
 
 from ..errors import PluginFailure
+from ..httpclient import HTTPClient
 from ..models import Document
 from ..sinks import SinkOptions, SinkType
 from . import PluginTypes, Services
@@ -79,17 +80,16 @@ class TelegramOptions(SinkOptions):
     markdown: bool = False  # the text as Markdown, not as plain text
 
 
-def post(bot_token: SecretStr, method: str, **request: Any) -> int:
-    """Call the Bot API `method` with `requests.post` keyword arguments;
+def post(fetcher: HTTPClient, bot_token: SecretStr, method: str, **request: Any) -> int:
+    """Call the Bot API `method` with `HTTPClient.post` keyword arguments;
     return the id of the message sent."""
     try:
-        response = requests.post(
+        response = fetcher.post(
             f"https://api.telegram.org/bot{bot_token.get_secret_value()}/{method}",
-            timeout=30,
             **request,
         )
         result = response.json()
-    except requests.RequestException as e:
+    except (requests.RequestException, ValueError) as e:
         # Only the class: the message holds the URL, which embeds the bot token.
         raise PluginFailure(type(e).__name__) from None
     if not result.get("ok"):
@@ -104,6 +104,7 @@ class TelegramSink:
 
     def __init__(self, options: TelegramOptions, services: Services) -> None:
         self.options = options
+        self.fetcher = services.fetcher
 
     def send(self, document: Document) -> dict[str, Any]:
         options = self.options
@@ -133,11 +134,11 @@ class TelegramSink:
             )
             # Uploaded, not by URL: Telegram cannot fetch some URLs, such as
             # its own CDN's (cdn*.telesco.pe) from `telegram_channel`.
-            response = requests.get(image, timeout=30)
-            response.raise_for_status()
-            content_type = response.headers.get("Content-Type", "image/jpeg")
+            response = self.fetcher.get(image)
+            content_type = response.content_type or "image/jpeg"
             extension = mimetypes.guess_extension(content_type) or ".jpg"
             return post(
+                self.fetcher,
                 options.bot_token,
                 "sendPhoto",
                 data={
@@ -160,7 +161,7 @@ class TelegramSink:
             "parse_mode": parse_mode,
             "link_preview_options": {"is_disabled": not options.link_preview},
         }
-        return post(options.bot_token, "sendMessage", json=payload)
+        return post(self.fetcher, options.bot_token, "sendMessage", json=payload)
 
     def _send_file(self, document: Document, text: str) -> int:
         options = self.options
@@ -169,6 +170,7 @@ class TelegramSink:
             extension = ".md"
         filename = f"{document.app}-{document.key.replace('/', '_')}{extension}"
         return post(
+            self.fetcher,
             options.bot_token,
             "sendDocument",
             data={

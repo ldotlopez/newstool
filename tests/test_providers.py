@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pydantic
 
+from newstool.httpclient import HTTPResponse, HTTPStatusError
 from newstool.models import PreflightSourceItemData, SourceData, SourceItemData
 from newstool.plugins import NoOptions, Services, merge_options
 from newstool.plugins.csjuntasgobierno import CSJuntasGobiernoProvider
@@ -24,6 +25,11 @@ from newstool.plugins.telegram_channel import (
 def read_sample(name: str) -> bytes:
     filepath = Path(__file__).parent / "samples" / name
     return filepath.read_bytes()
+
+
+def ok(content: bytes) -> HTTPResponse:
+    """A 200 answer with `content`, as the fake fetchers return."""
+    return HTTPResponse(200, {}, content)
 
 
 class TestCSJuntasGobierno(unittest.TestCase):
@@ -48,7 +54,7 @@ class TestCSJuntasGobierno(unittest.TestCase):
             <a href="/a.pdf/1">Descargar extracto</a></li></ul>"""
         pages = {"https://x.test/": index, "https://x.test/a.pdf/1": b"%PDF"}
         fetched: list[str] = []
-        fetcher = Mock(get=lambda url: fetched.append(url) or pages[url])
+        fetcher = Mock(get=lambda url: fetched.append(url) or ok(pages[url]))
         source = Mock(id="src", url="https://x.test/")
 
         provider = CSJuntasGobiernoProvider(
@@ -83,7 +89,7 @@ class TestFeedReader(unittest.TestCase):
         # The source's options over the plugin section, as the core merges them.
         section = {"article_selector": default_selector}
         options = Options.model_validate(merge_options(section, provider_options))
-        fetcher = Mock(get=lambda url: pages[url])
+        fetcher = Mock(get=lambda url: ok(pages[url]))
         provider = FeedReaderProvider(options, Services(db=Mock(), fetcher=fetcher))
         return list(provider.retrieve_items(source))
 
@@ -208,6 +214,27 @@ class TestFeedReader(unittest.TestCase):
         self.assertEqual(item.content, ARTICLE_PAGE)
         self.assertEqual(item.mimetype, "text/html")
 
+    def test_an_article_that_fails_to_fetch_is_skipped(self) -> None:
+        feed = b"""<?xml version="1.0"?><rss version="2.0"><channel>
+          <item><link>https://x.test/gone</link><description>a</description></item>
+          <item><link>https://x.test/1</link><description>b</description></item>
+        </channel></rss>"""
+
+        def get(url: str) -> HTTPResponse:
+            if url == "https://x.test/gone":
+                raise HTTPStatusError(url, 404)
+            return ok({"https://x.test/feed": feed}.get(url, ARTICLE_PAGE))
+
+        provider = FeedReaderProvider(
+            Options(fetch_article=True),
+            Services(db=Mock(), fetcher=Mock(get=get)),
+        )
+        with self.assertLogs("newstool.plugins.feedreader", "ERROR") as logs:
+            items = list(provider.retrieve_items(Mock(url="https://x.test/feed")))
+
+        self.assertEqual([item.uri for item in items], ["https://x.test/1"])
+        self.assertIn("x.test answered 404", logs.output[0])
+
     def test_fetched_page_must_be_utf8(self) -> None:
         feed = b"""<?xml version="1.0"?><rss version="2.0"><channel><item>
           <link>https://x.test/1</link><description>teaser</description>
@@ -227,7 +254,7 @@ class TestFeedReader(unittest.TestCase):
         </item></channel></rss>"""
         pages = {"https://x.test/": home, "https://x.test/feed": feed}
         source = Mock(id="src", url="https://x.test/")
-        fetcher = Mock(get=lambda url: pages[url])
+        fetcher = Mock(get=lambda url: ok(pages[url]))
 
         provider = FeedReaderProvider(Options(), Services(db=Mock(), fetcher=fetcher))
         (item,) = provider.retrieve_items(source)
@@ -392,7 +419,7 @@ class TestPrensaIberica(unittest.TestCase):
             (PrensaIbericaOptions(), 21),
             (PrensaIbericaOptions(exclude_sections=[]), 41),
         ):
-            fetcher = Mock(get=Mock(return_value=index))
+            fetcher = Mock(get=Mock(return_value=ok(index)))
             services = Services(db=Mock(), fetcher=fetcher)
             provider = PrensaIbericaProvider(options, services)
             self.assertEqual(len(list(provider.iter_items(source))), expected)
@@ -402,7 +429,7 @@ class TestPrensaIberica(unittest.TestCase):
         index = read_sample("prensaiberica-index-castello.html")
         source = Mock(url="https://www.elperiodicomediterraneo.com/castello/")
         fetcher = self.fetcher
-        fetcher.get.return_value = index
+        fetcher.get.return_value = ok(index)
 
         items = list(self.provider.iter_items(source))
 
@@ -444,7 +471,7 @@ class TestPrensaIberica(unittest.TestCase):
             (PrensaIbericaOptions(), 63),
             (PrensaIbericaOptions(exclude_sections=[]), 67),
         ):
-            fetcher = Mock(get=Mock(return_value=index))
+            fetcher = Mock(get=Mock(return_value=ok(index)))
             provider = PrensaIbericaProvider(
                 options, Services(db=Mock(), fetcher=fetcher)
             )
@@ -467,7 +494,7 @@ class TestPrensaIberica(unittest.TestCase):
     def test_retrieve_item_fetches_and_parses_ref(self) -> None:
         content = read_sample("prensaiberica-item-132310503.html")
         fetcher = self.fetcher
-        fetcher.get.return_value = content
+        fetcher.get.return_value = ok(content)
         preflight_item = PreflightSourceItemData(
             uid="ec16b09f034ca03296e75d7e5c304f10337f2e77a0327b0d045c54f0a1d970e8",
             ref="https://example.test/article",
@@ -533,8 +560,8 @@ class TestTelegramChannel(unittest.TestCase):
             "https://mrf.lu/2vjWp": ARTICLE,
         }
         fetcher = Mock()
-        fetcher.get.side_effect = lambda url, use_cache=True: pages.get(
-            url, b"not html"
+        fetcher.get.side_effect = lambda url, use_cache=True: ok(
+            pages.get(url, b"not html")
         )
 
         with self.assertLogs("newstool.plugins.telegram_channel", "ERROR"):
@@ -564,8 +591,8 @@ class TestTelegramChannel(unittest.TestCase):
             "https://mrf.lu/2NbpV": front_page,
         }
         fetcher = Mock()
-        fetcher.get.side_effect = lambda url, use_cache=True: pages.get(
-            url, b"not html"
+        fetcher.get.side_effect = lambda url, use_cache=True: ok(
+            pages.get(url, b"not html")
         )
 
         with self.assertLogs("newstool.plugins.telegram_channel", "ERROR"):
@@ -581,7 +608,7 @@ class TestTelegramChannel(unittest.TestCase):
 
     def test_retrieve_items_rejects_non_public_channels(self) -> None:
         fetcher = Mock()
-        fetcher.get.return_value = b"<html><head></head><body></body></html>"
+        fetcher.get.return_value = ok(b"<html><head></head><body></body></html>")
         with self.assertRaises(ValueError):
             list(
                 TelegramChannelProvider(

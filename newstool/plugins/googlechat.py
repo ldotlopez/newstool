@@ -112,6 +112,7 @@ class GoogleChatSink:
 
     def __init__(self, options: WebhookOptions, services: Services) -> None:
         self.options = options
+        self.fetcher = services.fetcher
 
     def send(self, document: Document) -> dict[str, str]:
         options = self.options
@@ -126,13 +127,11 @@ class GoogleChatSink:
             image,
         )
         try:
-            response = requests.post(
-                options.webhook_url().get_secret_value(),
-                json=message,
-                timeout=30,
+            response = self.fetcher.post(
+                options.webhook_url().get_secret_value(), json=message
             )
             result = response.json()
-        except requests.RequestException as e:
+        except (requests.RequestException, ValueError) as e:
             # Only the class: the message holds the URL, which embeds the token.
             raise PluginFailure(type(e).__name__) from None
         if not response.ok:

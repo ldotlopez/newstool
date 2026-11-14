@@ -39,7 +39,7 @@ config.yaml ─► Config ─► Application (app.py) ◄── cli.py, external
 | `catalog.py` | `Catalog`: the configuration resolved against the registered classes, at start-up. Every use becomes a `Profile` (class, validated options), every workflow's process runs a `Run` (workflow, key, profile), every applet instance an `AppInstance` (profile, `Schedule`, routes, its `workflow`) and every sink instance a profile, with every check of decisions 0010, 0015 and 0019 (sections, ids, unique keys, one workflow per applet instance, routes and content types, what runs and applets read, LLMs, unused entities). Builds nothing. |
 | `config.py` | Pydantic models for `config.yaml` (log level, `plugins` defaults per type, the catalog: `llms`, `sources`, `processors`, the instances `apps` and `sinks`; `workflows`, lists of ids; `cache`, `cache_dir`, `storage_dir`); `ProcessEntry.ref` is an entry's `id`, or else its type name. Removed shapes (`skip_default`, a workflow's own `process` entry) fail with what to write instead (decision 0019). `Duration`, a length of time as seconds or with a unit suffix (`5m`, `2h`, `3d`), parsed to seconds at load. `Config` is a pydantic-settings `BaseSettings`: `NEWSTOOL_*` variables, then a `.env` next to the config file, then the YAML, then the `ENV_ALIASES` variables (`OLLAMA_HOST`, `OLLAMA_API_KEY`), then defaults (`settings_customise_sources`). `ConfigPath`, a path relative to the config file's directory (the `LoadContext` of the load in progress); `storage_dir` holds `data.db` and `content/` (`database_uri`, `content_dir`). `${VAR}` expansion, in the YAML only, from the environment and a `.env` next to the config file, and the formatting of option errors with their config path. |
 | `models.py` | Domain models: `SourceData` (a configured source), `SourceItemData` (provider output, validated), the DTOs `SourceItem`, `Annotation`, `Document`, `Delivery` and `AppletRun` (each with its database `id`), what applets return (`EmittedDocument`, `AppletResult`), and the selections `ProcessingScope` (`sources` holds a workflow's; publication and import bounds) and `DocumentFilter`. |
-| `httpclient.py` | `requests` session with browser headers and a `foundation` cache, which `get(url, use_cache=False)` skips. |
+| `httpclient.py` | `HTTPClient`, the HTTP client every plugin uses (`services.fetcher`): a `requests` session with browser headers and a 30 s default timeout. `request(method, url, ...)` returns an `HTTPResponse` (`status`, lowercase `headers`, `content`, `json()`); `get(url, use_cache=True)` goes through a `foundation` cache and raises `HTTPStatusError` (a `PluginFailure`, so providers skip that entry) on 4xx/5xx; `post(url, ...)` asks for JSON, is never cached and leaves the status to the caller. Only GET answers below 400 are cached, each entry the status and headers as a JSON line, then the body. Logs and `HTTPStatusError` name the host, never the URL, which may carry a token. |
 | `errors.py` | How failures reach the user: `PluginFailure`, the exception a plugin raises, with a message written for the user, when it cannot do its job in an expected way; `EXPECTED_ERRORS`, that and the failures of the network, the LLM backend and the database; `describe` (the message of a `PluginFailure`, `Type: message` for any other exception) and `log_failure` (error-level log; the traceback only with debug logging or when the exception is unexpected). |
 | `db.py` | SQLAlchemy models and `Database`, the only code that touches SQLite or the content storage. |
 | `providers.py` | The `Provider`, `PreflightProvider` and `ProviderType` protocols, `BaseProvider` and `IndexSiteProvider`, optional base classes. |
@@ -79,8 +79,9 @@ A type protocol declares `options_model` and `__call__(options, services)`;
 `accepts` (content types), as class attributes or methods, so keys, routes
 and requirements are checked without objects. An object keeps its options
 (`self.options`) and what it takes from `services` (decision 0013):
-providers the `HTTPClient` (`self.fetcher`), processors the `Database`
-(`self.db`); applets and sinks take no database. Methods receive only what
+providers and sinks the `HTTPClient` (`self.fetcher`), processors the
+`Database` (`self.db`); applets and sinks take no database. Plugins make
+every HTTP request through it, not with bare `requests`. Methods receive only what
 each task needs: providers the source, processors the scope and the run's
 key, applets the time, their run record and an `AppletReader`, sinks one
 document. Each protocol has its own method (`retrieve_items` or
@@ -241,7 +242,7 @@ def __newstool_plugin__() -> PluginTypes:
 that aren't articles. For anything else (several items in one page, binary
 files), subclass `BaseProvider` and implement
 `retrieve_items(source)` yourself, fetching with
-`self.fetcher.get(url)`; `feedreader` and `telegram_channel` are examples with
+`self.fetcher.get(url).content`; `feedreader` and `telegram_channel` are examples with
 options (`self.options`). When the index already gives each item's uid and
 date and fetching an item is expensive, implement `iter_items` and
 `retrieve_item` instead, so stored items are skipped undownloaded;

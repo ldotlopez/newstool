@@ -53,7 +53,7 @@ class CSJuntasGobiernoProvider(BaseProvider):
     ) -> Iterator[PreflightSourceItemData[PreparseData]]:
         # The index lists every session since 2006 and dates each one: the
         # core skips the stored sessions undownloaded.
-        index = self.fetcher.get(str(source.url))
+        index = self.fetcher.get(str(source.url)).content
         for protodata in self._iter_pdf_links(index, str(source.url)):
             yield PreflightSourceItemData(
                 uid=hashlib.sha256(protodata.uri.encode("utf-8")).hexdigest(),
@@ -72,7 +72,7 @@ class CSJuntasGobiernoProvider(BaseProvider):
             title=protodata.title,
             published_at=protodata.dt,
             modified_at=protodata.dt,
-            content=self.fetcher.get(protodata.uri),
+            content=self.fetcher.get(protodata.uri).content,
             mimetype="application/pdf",
             data={
                 "type": protodata.type_,

@@ -709,10 +709,6 @@ code, tests and docs land together, then a `graphify:` commit.
 - **Concurrent imports.** Releasing replaced contents can race with another
   process starting to reference the same content. Add a lock if imports ever
   run in parallel.
-- **HTTP client through `Services`.** Plugins outside providers fetch with
-  bare `requests` (e.g. `telegram` downloads item images to upload them),
-  without the shared `HTTPClient`'s headers and cache. Share one in
-  `Services` so every plugin uses it.
 - **Forcing a workflow's process runs** (2026-10-28, idea): find a mechanism
   to force reprocessing from a workflow. Today `process -w NAME [PROCESSOR]
   --force` selects by processor, so it forces every entry of that processor

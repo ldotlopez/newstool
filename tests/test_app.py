@@ -25,6 +25,7 @@ from newstool.applets import run_key
 from newstool.config import Config, ConfigError
 from newstool.db import DeliveryStatus, ProcessingStatus
 from newstool.errors import PluginFailure
+from newstool.httpclient import HTTPResponse
 from newstool.models import (
     DocumentFilter,
     PreflightSourceItemData,
@@ -479,9 +480,11 @@ workflows:
         (row,) = self.app.find_deliveries()
         self.assertEqual(row.external_ref, {"path": str(site / "news.xml")})
 
-    @patch("newstool.plugins.telegram.requests.post")
+    @patch("newstool.httpclient.HTTPClient.post")
     def test_itemfeed_posts_each_summarized_item_once(self, post: Mock) -> None:
-        post.return_value.json.return_value = {"ok": True, "result": {"message_id": 1}}
+        post.return_value = HTTPResponse(
+            200, {}, b'{"ok": true, "result": {"message_id": 1}}'
+        )
         self.app.close()
         self.app = self.make_app(
             "  telegram: {bot_token: t}\n",

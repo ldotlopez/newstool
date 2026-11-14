@@ -51,7 +51,7 @@ class FeedReaderProvider(BaseProvider):
 
 
 def fetch_feed(url: str, fetcher: HTTPClient) -> FeedParserDict:
-    content = fetcher.get(url)
+    content = fetcher.get(url).content
     feed = feedparser.parse(content)
     # No version means HTML: maybe a site's home page advertising its feed.
     if not feed.version:
@@ -62,7 +62,7 @@ def fetch_feed(url: str, fetcher: HTTPClient) -> FeedParserDict:
                 "to one; set the source url to the site's feed address"
             )
         url = feed_url
-        feed = feedparser.parse(fetcher.get(url))
+        feed = feedparser.parse(fetcher.get(url).content)
     # An empty but valid feed is fine.
     if not feed["entries"] and (feed.bozo or not feed.version):
         raise PluginFailure(
@@ -137,7 +137,7 @@ def find_image(entry: FeedParserDict, body: FeedParserDict) -> str | None:
 def fetch_article(url: str, fetcher: HTTPClient) -> bytes:
     """The page at `url`, which must be UTF-8 like any text content: assigning
     it to an item skips the model's validation."""
-    page = fetcher.get(url)
+    page = fetcher.get(url).content
     page.decode("utf-8")
     return page
 

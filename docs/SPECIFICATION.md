@@ -168,6 +168,9 @@ article.
   count. Re-importing an identical item writes nothing but a listed date
   (above).
 - **Interrupted import:** the items fetched before an error are stored.
+- **Failed fetch:** an article whose page answers with an HTTP error (4xx or
+  5xx) is logged and skipped, and the source goes on; if the source's index
+  itself fails, so does that source's import. Error pages are never cached.
 - **Changed item:** it is overwritten. If its content changed, its
   annotations are deleted with their processing state, so every key is
   processed again with attempts at zero (decision 0018); other changes keep

@@ -133,7 +133,7 @@ class TelegramChannelProvider(BaseProvider):
             if page_url is None:
                 return
             # New posts must show up on every run, not after the cache expires.
-            content = self.fetcher.get(page_url, use_cache=False)
+            content = self.fetcher.get(page_url, use_cache=False).content
             posts, page_url = parse_preview(content, page_url)
             if not posts:
                 raise PluginFailure(
@@ -145,7 +145,7 @@ class TelegramChannelProvider(BaseProvider):
         for post in self.iter_posts(source, self.options.pages):
             for url in post.links:
                 try:
-                    item = parse_article(self.fetcher.get(url), post)
+                    item = parse_article(self.fetcher.get(url).content, post)
                 except ValueError as e:
                     LOGGER.error(f"error '{e}' while parsing '{url}' ({post.id})")
                     continue

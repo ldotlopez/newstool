@@ -73,10 +73,10 @@ class IndexSiteProvider(BaseProvider):
 
     def retrieve_item(self, url: str) -> SourceItemData:
         """Fetch and parse one item URL."""
-        return self.parse_item(self.fetcher.get(url))
+        return self.parse_item(self.fetcher.get(url).content)
 
     def retrieve_items(self, source: SourceData) -> Iterator[SourceItemData]:
-        index = self.fetcher.get(self.index_url(source))
+        index = self.fetcher.get(self.index_url(source)).content
         for url in self.parse_index(index, source):
             try:
                 yield self.retrieve_item(url)
